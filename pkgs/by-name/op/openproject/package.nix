@@ -22,13 +22,13 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "openproject";
-  version = "17.9.1";
+  version = "18.0.2";
 
   src = fetchFromGitHub {
     owner = "opf";
     repo = "openproject";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-b7mLJ0IAYpmHoflYiO1AML7ELMZChruh3ON0P1JNBDw=";
+    hash = "sha256-nvJLiEZiIDGxdVnei3qqpXZRV8ssZ1oM7IAaJXIcpLg=";
   };
 
   passthru.patchedSrc = applyPatches {
@@ -48,10 +48,12 @@ stdenv.mkDerivation (finalAttrs: {
   ];
 
   npmRoot = "frontend";
+  # We want to use node26
+  env.npm_config_engine_strict = "false";
   npmDeps = fetchNpmDeps {
     inherit (finalAttrs) src;
     sourceRoot = "${finalAttrs.src.name}/frontend";
-    hash = "sha256-Pu52+14G9EmT/DQc3iB1Ve1DRWZsirs2byr068Ovrjo=";
+    hash = "sha256-Hgk6If3zwZSXZY9h1upJWT9Y8JxuK8g/CaYCCeuih3w=";
   };
 
   rubyEnv = bundlerEnv {
@@ -78,7 +80,7 @@ stdenv.mkDerivation (finalAttrs: {
   makeCacheWritable = true;
 
   buildPhase = ''
-    export BUNDLE_WITHOUT=development:test
+    export BUNDLE_WITHOUT=development:test:brakeman:i18n_tasks:danger
 
     # see <openproject/docker/prod/setup/precompile-assets.sh>
     export RAILS_ENV=production
@@ -87,7 +89,7 @@ stdenv.mkDerivation (finalAttrs: {
 
     bundle exec rails openproject:plugins:register_frontend assets:precompile
 
-    rm -r docker files frontend log nix packaging tmp
+    rm -r docker files frontend log packaging tmp
     ln -sf /run/openproject/tmp tmp
     ln -sf /run/openproject/files files
   '';

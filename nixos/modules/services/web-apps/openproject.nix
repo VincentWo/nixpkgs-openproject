@@ -183,7 +183,7 @@ in
         OPENPROJECT_CACHE__MEMCACHE__SERVER = "unix:///run/memcached/memcached.sock";
         OPENPROJECT_CACHE__NAMESPACE = "openproject";
         RAILS_ENV = "production";
-        BUNDLE_WITHOUT = "development:test";
+        BUNDLE_WITHOUT= "development:test:brakeman:i18n_tasks:danger";
         PGVERSION = pgVersion;
         CURRENT_PGVERSION = pgVersion;
         NEXT_PGVERSION = pgVersion;

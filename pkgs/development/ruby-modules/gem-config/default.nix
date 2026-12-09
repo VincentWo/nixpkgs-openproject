@@ -230,7 +230,7 @@ in
             cp -R unpacked/*/. $out
           '';
         };
-        hash = "sha256-Xw0VWl3qZLvNNmRFHuWkltC1XfoIaHJKWM8Po4FSmoQ=";
+        hash = "sha256-yh9PK/+ejeMUItQ3d+QJMYcrYEfmHswVIVhhfOwc89o=";
       };
 
       dontBuild = false;
@@ -564,7 +564,7 @@ in
             cp -R unpacked $out
           '';
         };
-        hash = "sha256-lhD8vlqK9a38ZLBD6YagWnJ/DQ8YqbC1NxEyzYnoLh8=";
+        hash = "sha256-vUGyxmKHyrqLA/oZ0ydyCTzzsFpbEL4WnJaW6gByU7g=";
       };
 
       nativeBuildInputs = [
