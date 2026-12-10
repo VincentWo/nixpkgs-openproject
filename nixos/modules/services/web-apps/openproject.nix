@@ -15,6 +15,20 @@ let
   pgVersion = lib.head (lib.splitString "." postgresqlPackage.version);
 
   cfg = config.services.openproject;
+  openproject =
+    if cfg.enterpriseTokenModel == null then
+      pkgs.openproject
+    else
+      pkgs.openproject.overrideAttrs (previousAttrs: {
+        postFixup = (previousAttrs.postFixup or "") + ''
+          model="$out/app/models/enterprise_token.rb"
+          if [[ ! -f "$model" ]]; then
+            echo "OpenProject enterprise token model not found at $model" >&2
+            exit 1
+          fi
+          install -m 0644 ${lib.escapeShellArg "${cfg.enterpriseTokenModel}"} "$model"
+        '';
+      });
   listeningAddress = "${cfg.settings.BINDING}:${lib.toString cfg.settings.PORT}";
 
   configEnv = lib.concatMapAttrs (
@@ -24,12 +38,21 @@ let
     }
   ) cfg.settings;
 
-  bundleBin = "${lib.getExe' pkgs.openproject.passthru.rubyEnv.wrappedRuby "bundle"}";
+  bundleBin = "${lib.getExe' openproject.passthru.rubyEnv.wrappedRuby "bundle"}";
+
+  defaultService = {
+    path = [ pkgs.file ];
+    environment = {
+      LANG = lib.mkDefault "C.UTF-8";
+      LC_ALL = lib.mkDefault "C.UTF-8";
+    }
+    // configEnv;
+  };
 
   defaultServiceConfig = {
     User = "openproject";
     Group = "openproject";
-    WorkingDirectory = "${pkgs.openproject}";
+    WorkingDirectory = "${openproject}";
     StateDirectory = cfg.stateDir;
     # Service hardening
     ReadWritePaths = [ cfg.stateDir ];
@@ -75,11 +98,25 @@ let
     UMask = "0077";
   };
 
+  runtimeServiceConfig = defaultServiceConfig // {
+    RestrictAddressFamilies = defaultServiceConfig.RestrictAddressFamilies ++ [ "AF_NETLINK" ];
+  };
+
 in
 {
   options.services.openproject = {
 
     enable = lib.mkEnableOption "OpenProject modern project management web app";
+
+    enterpriseTokenModel = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      example = lib.literalExpression "./enterprise_token.rb";
+      description = ''
+        Ruby source file to install as OpenProject's enterprise token model.
+        The file is copied into the Nix store.
+      '';
+    };
 
     stateDir = lib.mkOption {
       type = lib.types.str;
@@ -183,7 +220,7 @@ in
         OPENPROJECT_CACHE__MEMCACHE__SERVER = "unix:///run/memcached/memcached.sock";
         OPENPROJECT_CACHE__NAMESPACE = "openproject";
         RAILS_ENV = "production";
-        BUNDLE_WITHOUT= "development:test:brakeman:i18n_tasks:danger";
+        BUNDLE_WITHOUT = "development:test:brakeman:i18n_tasks:danger";
         PGVERSION = pgVersion;
         CURRENT_PGVERSION = pgVersion;
         NEXT_PGVERSION = pgVersion;
@@ -200,7 +237,7 @@ in
       "d ${cfg.stateDir}/files 0755 openproject openproject -"
     ];
 
-    systemd.services."openproject-seeder" = {
+    systemd.services."openproject-seeder" = defaultService // {
       serviceConfig = defaultServiceConfig // {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -219,21 +256,20 @@ in
             export DISABLE_DATABASE_ENVIRONMENT_CHECK=1
             ${bundleBin} exec rake db:migrate
             ${bundleBin} exec rake db:seed
-            echo ${pkgs.openproject.version} > "$versionFile"
-          elif [[ $version != ${pkgs.openproject.version} ]]; then
+            echo ${openproject.version} > "$versionFile"
+          elif [[ $version != ${openproject.version} ]]; then
             echo "Executing database migration..."
             ${bundleBin} exec rake db:migrate
-            echo ${pkgs.openproject.version} > "$versionFile"
+            echo ${openproject.version} > "$versionFile"
           fi
         '';
       };
       wants = lib.optional cfg.database.createLocally "postgresql.target";
       after = lib.optional cfg.database.createLocally "postgresql.target";
-      environment = configEnv;
     };
 
-    systemd.services."openproject-web" = {
-      serviceConfig = defaultServiceConfig // {
+    systemd.services."openproject-web" = defaultService // {
+      serviceConfig = runtimeServiceConfig // {
         ExecStart = pkgs.writeShellScript "openproject-web" ''
           set -o errexit -o pipefail -o nounset
           shopt -s inherit_errexit
@@ -245,11 +281,10 @@ in
       bindsTo = [ "openproject-seeder.service" ];
       after = [ "openproject-seeder.service" ];
       wantedBy = [ "multi-user.target" ];
-      environment = configEnv;
     };
 
-    systemd.services."openproject-worker" = {
-      serviceConfig = defaultServiceConfig // {
+    systemd.services."openproject-worker" = defaultService // {
+      serviceConfig = runtimeServiceConfig // {
         ExecStart = pkgs.writeShellScript "openproject-worker" ''
           set -o errexit -o pipefail -o nounset
           shopt -s inherit_errexit
@@ -262,10 +297,9 @@ in
       bindsTo = [ "openproject-seeder.service" ];
       after = [ "openproject-seeder.service" ];
       wantedBy = [ "multi-user.target" ];
-      environment = configEnv;
     };
 
-    systemd.services."openproject-cron" = {
+    systemd.services."openproject-cron" = defaultService // {
       serviceConfig = defaultServiceConfig // {
         ExecStart = pkgs.writeShellScript "openproject-cron" ''
           set -o errexit -o pipefail -o nounset
@@ -295,7 +329,6 @@ in
       };
       bindsTo = [ "openproject-seeder.service" ];
       after = [ "openproject-seeder.service" ];
-      environment = configEnv;
     };
 
     systemd.timers."openproject-cron" = lib.mkIf (cfg.settings.IMAP_HOST or null != null) {
@@ -324,12 +357,14 @@ in
     services.nginx = lib.mkIf (cfg.webserver == "nginx") {
       enable = true;
       virtualHosts."${cfg.settings.OPENPROJECT_HOST__NAME}" = {
-        root = "${pkgs.openproject}/public";
+        root = "${openproject}/public";
         locations."/" = {
           tryFiles = "$uri @openproject";
         };
         locations."@openproject" = {
           proxyPass = "http://${listeningAddress}";
+          # This location sets its own proxy headers.
+          recommendedProxySettings = lib.mkDefault false;
           extraConfig = ''
             proxy_set_header Host "${cfg.settings.OPENPROJECT_HOST__NAME}";
             proxy_set_header X-Real-IP $remote_addr;
@@ -346,7 +381,7 @@ in
       enable = true;
       virtualHosts."${cfg.settings.OPENPROJECT_HOST__NAME}" = {
         extraConfig = ''
-          root * ${pkgs.openproject}/public
+          root * ${openproject}/public
 
           @notStatic {
             not file
